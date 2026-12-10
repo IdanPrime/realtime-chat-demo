@@ -1,36 +1,48 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Live Rooms: realtime chat demo
 
-## Getting Started
+A small realtime chat built to show the hard parts of chat done properly: live delivery, presence, typing, and **no lost or duplicated messages when the connection drops**.
 
-First, run the development server:
+![Live Rooms](docs/chat-light.jpg)
+
+**Stack:** Next.js (App Router, TypeScript) · Supabase (Postgres, Auth, Realtime, row-level security) · Tailwind CSS · Phosphor icons. Built with Claude Code.
+
+## What it does
+
+- Rooms with live messages (Supabase Realtime on Postgres inserts)
+- Online count and avatars (Realtime presence), "X is typing" (broadcast)
+- Guest sign-in (anonymous auth) or email + password
+- Paged history ("Load earlier" keeps your scroll position)
+- Light and dark mode, phone layout, 16px inputs so iOS doesn't zoom
+
+## How it handles bad connections
+
+| Problem | What the app does |
+|---|---|
+| Message sent while offline | Shown right away as "sending", saved in a local outbox (survives reload), sent when the connection returns |
+| Same message sent twice (retry, two tabs, flaky network) | Each message carries a `client_id` generated on the device. A unique constraint makes a resend a no-op, and the UI merges by `client_id` |
+| Messages posted while you were disconnected | Every message gets a server sequence number (`id`). After each reconnect the app fetches everything after the last id it has, so there are no gaps |
+| Out-of-order delivery | The list is ordered by the server sequence, never by device clock. Pending messages stay below confirmed ones in send order |
+| Send fails | Message is marked failed with a Retry button |
+
+The merge rules live in [`src/lib/messages.ts`](src/lib/messages.ts) with tests in [`src/lib/messages.test.ts`](src/lib/messages.test.ts).
+
+Tested end to end: realtime service stopped, one user sent a message and another posted two; after restart all three appeared once, in order (6 rows in the database, no duplicates).
+
+## Security
+
+Row-level security is on for every table. Anyone signed in can read the public rooms, but can only insert messages as themselves (`user_id = auth.uid()`). Length limits are enforced in the database, not just the UI.
+
+## Run it locally
+
+Needs Node 22 and Docker.
 
 ```bash
+npm install
+supabase start                       # local Postgres + Auth + Realtime, applies the migration
+supabase status -o env               # copy API_URL and PUBLISHABLE_KEY into .env.local as
+                                     # NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_KEY
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm test                             # message ordering / dedupe tests
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Open two browser windows to watch messages, presence and typing move between them.
